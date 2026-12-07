@@ -1,235 +1,382 @@
-# logtool
+# LogTool — JSON Log Analyzer
 
-![Tests](https://github.com/Kharageous/logtool/actions/workflows/tests.yml/badge.svg)
+[![CI - Test and Publish Docker Image](https://github.com/Kharageous/logtool/actions/workflows/tests.yml/badge.svg)](https://github.com/Kharageous/logtool/actions/workflows/tests.yml)
 
-A CLI tool for analyzing JSON-per-line logs. It counts log levels and services,
-gracefully skips malformed lines, and reports exactly what it found — built for
-the messy reality of production log files.
+LogTool is a Python command-line application that analyzes JSON Lines (JSONL) log files. It aggregates log entries by severity level and service, identifies malformed or incomplete records, and optionally stores analysis results in PostgreSQL.
 
-## Why
-
-Structured logs (JSON-per-line) are the standard in modern infrastructure — Ray,
-vLLM, PyTorch Lightning, and most cloud services emit them. But `grep` and `awk`
-don't understand JSON, and dumping a 10 GB file into a Python REPL is not a plan.
-
-`logtool` is a small, dependency-free tool that answers the first questions you
-ask during an incident:
-
-- How many `ERROR` lines are in this log?
-- Which service is logging the most?
-- How many lines are corrupt, and why?
-- What are the top 2 noisiest levels?
+The project also demonstrates containerization with Docker, multi-container orchestration with Docker Compose, persistent database storage, and automated Docker image publishing through GitHub Actions.
 
 ## Features
 
-- Parses JSON-per-line log files line by line (constant memory — handles huge files)
-- Counts log levels (`INFO`, `WARN`, `ERROR`, …) and services
-- Gracefully skips malformed lines and reports the reason for each skip
-- Handles missing files and permission errors without crashing
-- `--top N` — show only the busiest N levels and services
-- `--json` — machine-readable output for piping into other tools
-- `--show-reasons` — explain exactly why lines were skipped
-- Zero external dependencies (standard library only)
-- 8 automated tests, run on every push via GitHub Actions
+- Analyze JSON Lines log files.
+- Aggregate log entries by severity level and service.
+- Count malformed JSON records and records with missing required fields.
+- Display detailed reasons for skipped records.
+- Output analysis results as formatted text or JSON.
+- Limit displayed results to the top N entries.
+- Persist analysis results in PostgreSQL.
+- Run the application and database using Docker Compose.
+- Automatically test, build, and publish Docker images through GitHub Actions.
+
+## Architecture
+
+```text
+                 JSONL Log File
+                       |
+                       v
+                 +-----------+
+                 |  LogTool  |
+                 |  Python   |
+                 +-----------+
+                       |
+                Analyze records
+                       |
+             +---------+---------+
+             |                   |
+             v                   v
+       CLI Report            PostgreSQL
+       Text / JSON           JSONB Storage
+                                 |
+                                 v
+                         Persistent Volume
+```
+
+The application can run directly through Python or inside a Docker container. Docker Compose provides the PostgreSQL service and connects it to the application through an isolated Docker network.
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3.12 | Application runtime |
+| argparse | Command-line argument parsing |
+| pytest | Automated testing |
+| PostgreSQL 16 | Persistent analysis storage |
+| psycopg2-binary | PostgreSQL Python driver |
+| Docker | Application containerization |
+| Docker Compose | Multi-container orchestration |
+| GitHub Actions | CI and Docker image publishing |
+| Docker Hub | Container image registry |
+
+## Project Structure
+
+```text
+logtool/
+├── .github/
+│   └── workflows/
+│       └── tests.yml
+├── .dockerignore
+├── .gitignore
+├── Dockerfile
+├── docker-compose.yml
+├── logtool.py
+├── requirements.txt
+├── sample.log
+├── sample_broken.log
+├── test_logtool.py
+└── README.md
+```
+
+## Requirements
+
+For local Python execution:
+
+- Python 3.10 or later
+- pip
+
+For Docker-based execution:
+
+- Docker Engine or Docker Desktop
+- Docker Compose v2
 
 ## Installation
 
-Requires **Python 3.10 or later**.
+Clone the repository:
 
 ```bash
 git clone git@github.com:Kharageous/logtool.git
 cd logtool
 ```
 
-No `pip install` needed — `logtool` uses only the Python standard library.
-
-To run the tests, install `pytest`:
+Create and activate a virtual environment:
 
 ```bash
-pip install pytest
-# or, on Debian/Ubuntu:
-sudo apt install python3-pytest
+python3 -m venv .venv
+source .venv/bin/activate
 ```
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+The PostgreSQL driver is required when using database storage. Basic log analysis uses Python's standard library.
 
 ## Usage
 
-```bash
-python3 logtool.py <path> [--show-reasons] [--json] [--top N]
-```
-
-### Options
-
-| Flag | Description |
-|------|-------------|
-| `path` | Path to the JSON-per-line log file to analyze (required) |
-| `--show-reasons` | Show why lines were skipped |
-| `--json` | Output raw JSON instead of formatted text |
-| `--top N` | Show only the top N entries (levels and services) |
-
-### Examples
-
-**Basic analysis** — counts by level and service:
+### Analyze a log file
 
 ```bash
 python3 logtool.py sample.log
 ```
 
-Output:
+Example output:
 
-```
+```text
 Levels:   {'INFO': 3, 'ERROR': 3, 'WARN': 1}
 Services: {'trainer': 4, 'dataloader': 2, 'checkpoint': 1}
 Skipped:  0
 ```
 
-**Handle malformed logs** — see why lines were skipped:
+### Show skipped-record reasons
 
 ```bash
 python3 logtool.py sample_broken.log --show-reasons
 ```
 
-Output:
-
-```
-Levels:   {'INFO': 2, 'ERROR': 1}
-Services: {'trainer': 3}
-Skipped:  2
-Reasons:
-  bad json: 1
-  missing key 'level': 1
-```
-
-**Top N** — only the busiest entries:
-
-```bash
-python3 logtool.py sample.log --top 2
-```
-
-Output:
-
-```
-Levels:   {'INFO': 3, 'ERROR': 3}
-Services: {'trainer': 4, 'dataloader': 2}
-Skipped:  0
-```
-
-**Machine-readable output** — pipe into `jq` or another tool:
+### Output JSON
 
 ```bash
 python3 logtool.py sample.log --json
 ```
 
+### Display the top N entries
+
+```bash
+python3 logtool.py sample.log --top 2
+```
+
+The top N limit is applied independently to severity levels and services in the formatted report.
+
+### Command-line options
+
+| Argument | Description |
+|---|---|
+| `path` | Input JSONL log file |
+| `--show-reasons` | Display reasons for skipped records |
+| `--json` | Output the complete analysis result as JSON |
+| `--top N` | Display only the top N levels and services |
+| `--db URL` | Save analysis results to PostgreSQL |
+
+## Input Format
+
+Each line must contain a JSON object with the following required fields:
+
 ```json
 {
-  "levels": {
-    "INFO": 3,
-    "ERROR": 3,
-    "WARN": 1
-  },
-  "services": {
-    "trainer": 4,
-    "dataloader": 2,
-    "checkpoint": 1
-  },
-  "skipped": 0,
-  "reasons": {}
+  "level": "ERROR",
+  "service": "trainer",
+  "message": "Training process failed"
 }
 ```
 
-**Combine flags** — JSON output that includes skip reasons:
+The analyzer uses `level` and `service` for aggregation.
+
+Malformed JSON lines and records missing required fields are counted as skipped records.
+
+## PostgreSQL Storage
+
+LogTool can persist analysis results in PostgreSQL.
+
+The application creates an `analyses` table if it does not already exist.
+
+The table contains:
+
+| Column | Type | Description |
+|---|---|---|
+| `id` | SERIAL | Primary key |
+| `analyzed_at` | TIMESTAMP | Analysis timestamp |
+| `levels` | JSONB | Severity-level counts |
+| `services` | JSONB | Service counts |
+| `skipped` | INTEGER | Number of skipped records |
+
+To connect to a PostgreSQL instance:
 
 ```bash
-python3 logtool.py sample_broken.log --json --show-reasons
+python3 logtool.py sample.log \
+  --db "postgresql://USER:PASSWORD@HOST:5432/DATABASE"
 ```
 
-## Input format
+Replace the connection values with your PostgreSQL credentials and connection details.
 
-Each line of the log file must be a JSON object with at least these fields:
+## Docker
 
-```json
-{"ts": "2024-01-01T10:00:00", "level": "INFO", "service": "trainer", "msg": "epoch 1 started"}
-```
-
-| Field | Required | Purpose |
-|-------|----------|---------|
-| `level` | Yes | Counted in the level summary |
-| `service` | Yes | Counted in the service summary |
-| `ts`, `msg` | No | Ignored by `logtool`, but usually present |
-
-Lines that are not valid JSON, or that are missing `level` or `service`, are
-counted as **skipped** and do not crash the tool.
-
-## Testing
+Build the image:
 
 ```bash
-pytest -v
+docker build -t logtool:v1 .
 ```
 
-The suite has **8 tests** covering:
+Run the container:
 
-- Level and service counting on valid input
-- Skip handling for malformed JSON
-- Skip handling for missing required keys
-- Missing-file behavior (returns `None`, no traceback)
-- `--top N` truncation (correct count and correct winners)
-- `--top N` when `N` is larger than the number of entries
-- Return type and structure validation
-
-CI runs the full suite on every push and pull request to `main` via
-[GitHub Actions](.github/workflows/tests.yml). The badge at the top of this README
-reflects the latest run.
-
-## Project structure
-
-```
-logtool/
-├── logtool.py                  # The CLI tool (analyze + print_report + main)
-├── test_logtool.py             # pytest test suite (8 tests)
-├── sample.log                  # Sample valid log file
-├── sample_broken.log           # Sample log with 2 malformed lines
-├── README.md                   # This file
-├── .gitignore                  # Python artifacts, virtualenvs, .env
-└── .github/
-    └── workflows/
-        └── tests.yml           # GitHub Actions CI config
+```bash
+docker run --rm logtool:v1
 ```
 
-## How it works
+The default container command analyzes `sample.log`.
 
-1. `main()` parses arguments with `argparse`.
-2. `analyze(path)` opens the file with `with open(...)`, iterates line by line,
-   and for each line:
-   - calls `json.loads()`,
-   - increments `level_counter` and `service_counter` (both `defaultdict(int)`),
-   - catches `json.JSONDecodeError` and `KeyError` separately, recording the
-     reason in `skipped_reasons`.
-3. `print_report(result, show_reasons, top_n)` formats the result, optionally
-   sorting by count descending and truncating to `top_n`.
-4. If `--json` is given, `print_report` is skipped and the raw `result` dict is
-   dumped with `json.dumps(result, indent=2)`.
+To use a different input file, ensure that the file is available inside the container and override the default command.
 
-The whole tool is roughly 80 lines of Python. It is intentionally small so it
-can be read in one sitting.
+## Docker Compose
 
-## Design notes
+Docker Compose starts PostgreSQL and runs LogTool against it.
 
-- **Constant memory.** The file is iterated line by line, never read into memory
-  as a whole. A 50 GB log file uses the same RAM as a 50 KB one.
-- **Fail soft on bad data, hard on bad input.** A malformed log line is skipped
-  and counted. A missing file or a non-directory argument exits with a clear
-  error and a non-zero status.
-- **stderr for errors, stdout for data.** Error messages go to `sys.stderr` so
-  that `python3 logtool.py app.log > report.txt` still produces a clean report
-  file even when the tool hits a problem.
-- **Zero dependencies.** No `pip install` required to run the tool — the standard
-  library is enough.
+### 1. Configure environment variables
 
-## License
+Create a local `.env` file in the project root:
 
-MIT — see [LICENSE](LICENSE) for details.
-
-## Contributing
-
-Issues and pull requests are welcome. Please run `pytest -v` before opening a PR
-— CI will also run the suite automatically.
+```dotenv
+POSTGRES_USER=your_user
+POSTGRES_PASSWORD=your_password
+POSTGRES_DB=your_database
 ```
+
+Use your own credentials. Do not commit `.env` to Git.
+
+### 2. Start the services
+
+```bash
+docker compose up --build -d
+```
+
+Compose builds the LogTool image, starts PostgreSQL, waits for its health check, and then runs the analysis job.
+
+### 3. Check service status
+
+```bash
+docker compose ps -a
+```
+
+The PostgreSQL container should remain running and healthy. LogTool is a one-shot job, so it exits after completing its analysis.
+
+### 4. View application logs
+
+```bash
+docker compose logs logtool
+```
+
+### 5. Query stored results
+
+```bash
+docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Inside the PostgreSQL prompt:
+
+```sql
+SELECT * FROM analyses;
+```
+
+Exit PostgreSQL with:
+
+```sql
+\q
+```
+
+### 6. Stop the services
+
+```bash
+docker compose down
+```
+
+The named PostgreSQL volume preserves database data when containers are removed.
+
+**Warning:** `docker compose down -v` also removes the named volume and its stored database data.
+
+## Continuous Integration and Docker Image Publishing
+
+The project uses GitHub Actions to automate testing and Docker image publication.
+
+The workflow is defined in:
+
+```text
+.github/workflows/tests.yml
+```
+
+### CI pipeline
+
+On pushes and pull requests targeting `main`:
+
+1. GitHub checks out the repository.
+2. Python 3.12 is configured.
+3. Application dependencies and pytest are installed.
+4. The automated test suite runs.
+
+### Docker image publishing
+
+On pushes to `main`, after the test job succeeds:
+
+1. Docker Buildx is configured.
+2. GitHub Actions authenticates with Docker Hub using repository secrets.
+3. The Docker image is built.
+4. The image is pushed with two tags.
+
+Published image tags:
+
+```text
+kharageous/logtool:latest
+kharageous/logtool:sha-<commit-sha>
+```
+
+The workflow requires these GitHub repository secrets:
+
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN`
+
+### Pull the published image
+
+```bash
+docker pull kharageous/logtool:latest
+```
+
+Run it:
+
+```bash
+docker run --rm kharageous/logtool:latest
+```
+
+Docker Hub repository:
+
+https://hub.docker.com/r/kharageous/logtool
+
+## Running Tests
+
+Run the test suite from the repository root:
+
+```bash
+python3 -m pytest -v
+```
+
+The tests cover:
+
+- Severity-level aggregation
+- Service aggregation
+- Analysis without skipped records
+- Handling malformed log files
+- Missing input files
+- Top-N result limiting
+- Top-N values greater than the number of entries
+- Analysis result structure
+
+## Configuration and Security
+
+- Database credentials are configured through local environment variables.
+- `.env` is excluded from Git using `.gitignore`.
+- `.env` is also excluded from the Docker build context using `.dockerignore`.
+- Docker Hub credentials are stored in GitHub repository secrets.
+- PostgreSQL data is persisted in a named Docker volume.
+
+For production deployment, use managed secrets, restrict database network exposure, and apply appropriate database access controls.
+
+## Current Scope
+
+LogTool is a learning and infrastructure project demonstrating Python automation, automated testing, Docker, PostgreSQL, container networking, persistent storage, and CI/CD.
+
+It is not yet a production-grade distributed log processing platform. Features such as streaming ingestion, authentication, API access, and distributed processing are outside the current implementation.
+
+## Repository
+
+GitHub: https://github.com/Kharageous/logtool
+
+Docker Hub: https://hub.docker.com/r/kharageous/logtool
