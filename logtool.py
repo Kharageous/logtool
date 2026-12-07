@@ -5,6 +5,29 @@ import json
 import argparse
 from collections import defaultdict
 
+def save_to_db(result, db_url):
+    """Save the analysis result to PostgreSQL."""
+    import psycopg2
+    conn = psycopg2.connect(db_url)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS analyses (
+                    id SERIAL PRIMARY KEY,
+                    analyzed_at TIMESTAMP DEFAULT NOW(),
+                    levels JSONB,
+                    services JSONB,
+                    skipped INTEGER
+                )
+            """)
+            cur.execute(
+                "INSERT INTO analyses (levels, services, skipped) VALUES (%s, %s, %s)",
+                (json.dumps(result["levels"]), json.dumps(result["services"]), result["skipped"])
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
 def analyze(path: str) -> dict | None:
     level_counter = defaultdict(int)
     service_counter = defaultdict(int)
@@ -67,15 +90,27 @@ def main():
             default=None,
             help="Show only the top N entries (levels and services)",
         )
+    parser.add_argument(
+            "--db",
+            type=str,
+            default=None,
+            help="PostgreSQL connection URL (e.g., postgresql://user:pass@host:5432/db)",
+        )
     args = parser.parse_args()
     
 
     result = analyze(args.path)
-    if result:
-        if args.json:
-            print(json.dumps(result, indent=2))
-        else:
-            print_report(result, args.show_reasons, args.top)
+
+    if result is None:
+        sys.exit(1)
+
+    if args.db:
+        save_to_db(result, args.db)
+        print("Saved analysis to database")
+    elif args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print_report(result, args.show_reasons, args.top)
 
 if __name__ == "__main__":
     main()
