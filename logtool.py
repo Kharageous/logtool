@@ -8,7 +8,9 @@ from collections import defaultdict
 def save_to_db(result, db_url):
     """Save the analysis result to PostgreSQL."""
     import psycopg2
+
     conn = psycopg2.connect(db_url)
+
     try:
         with conn.cursor() as cur:
             cur.execute("""
@@ -22,9 +24,23 @@ def save_to_db(result, db_url):
             """)
             cur.execute(
                 "INSERT INTO analyses (levels, services, skipped) VALUES (%s, %s, %s)",
-                (json.dumps(result["levels"]), json.dumps(result["services"]), result["skipped"])
+                (
+                    json.dumps(result["levels"]),
+                    json.dumps(result["services"]),
+                    result["skipped"],
+                ),
             )
+
         conn.commit()
+
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            # Preserve the original database error.
+            pass
+        raise
+
     finally:
         conn.close()
 
@@ -35,30 +51,63 @@ def analyze(path: str) -> dict | None:
     skipped_reasons = defaultdict(int)
 
     try:
-        f=open(path)
+        f = open(path, encoding="utf-8")
     except FileNotFoundError:
         print(f"Error: file not found: {path}", file=sys.stderr)
         return None
+    except IsADirectoryError:
+        print(f"Error: path is a directory: {path}", file=sys.stderr)
+        return None
+    except PermissionError:
+        print(f"Error: permission denied: {path}", file=sys.stderr)
+        return None
+
+    try:
+        with f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+
+                    if not isinstance(record, dict):
+                        skipped += 1
+                        skipped_reasons["invalid record type"] += 1
+                        continue
+
+                    for key in ("level", "service"):
+                        if key not in record:
+                            skipped += 1
+                            skipped_reasons[f"missing key '{key}'"] += 1
+                            break
+                    else:
+                        if not isinstance(record["level"], str):
+                            skipped += 1
+                            skipped_reasons["invalid type for key 'level'"] += 1
+                            continue
+
+                        if not isinstance(record["service"], str):
+                            skipped += 1
+                            skipped_reasons["invalid type for key 'service'"] += 1
+                            continue
+
+                        level_counter[record["level"]] += 1
+                        service_counter[record["service"]] += 1
+
+                except json.JSONDecodeError:
+                    skipped += 1
+                    skipped_reasons["bad json"] += 1
+
+    except UnicodeDecodeError:
+        print(f"Error: invalid UTF-8 encoding in file: {path}", file=sys.stderr)
+        return None
+
+
     
-    with f:
-        for line in f:
-            try:
-                record = json.loads(line)
-                level_counter[record["level"]] += 1
-                service_counter[record["service"]] += 1
-            except json.JSONDecodeError:
-                skipped += 1
-                skipped_reasons["bad json"] += 1
-            except KeyError as e:
-                skipped += 1
-                skipped_reasons[f"missing key {e}"] += 1
-                    
     return {
-             "levels": dict(level_counter),
-             "services": dict(service_counter),
-             "skipped": skipped,
-             "reasons": dict(skipped_reasons),
-         }
+        "levels": dict(level_counter),
+        "services": dict(service_counter),
+        "skipped": skipped,
+        "reasons": dict(skipped_reasons),
+    }
 
 def print_report(result, show_reasons, top_n=None):
     levels = result["levels"]
@@ -105,8 +154,16 @@ def main():
         sys.exit(1)
 
     if args.db:
-        save_to_db(result, args.db)
+        import psycopg2
+
+        try:
+            save_to_db(result, args.db)
+        except psycopg2.Error as exc:
+            print(f"Database error: {exc}", file=sys.stderr)
+            sys.exit(1)
+
         print("Saved analysis to database")
+
     elif args.json:
         print(json.dumps(result, indent=2))
     else:

@@ -350,14 +350,17 @@ python3 -m pytest -v
 
 The tests cover:
 
-- Severity-level aggregation
-- Service aggregation
-- Analysis without skipped records
-- Handling malformed log files
-- Missing input files
+- Severity-level and service aggregation
+- Analysis of valid, malformed, and mixed JSONL records
+- Validation of record types, required keys, and field types
+- Missing files, directory paths, and permission errors
+- Invalid UTF-8 input handling
 - Top-N result limiting
-- Top-N values greater than the number of entries
 - Analysis result structure
+- PostgreSQL connection failures
+- Database execution and commit failures
+- Transaction rollback and connection cleanup
+- CLI database error reporting and exit status
 
 ## Configuration and Security
 
